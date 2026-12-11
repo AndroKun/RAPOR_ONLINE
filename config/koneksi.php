@@ -17,6 +17,36 @@ try {
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `student_development_sheets` (
+            `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            `student_id` INT UNSIGNED NOT NULL,
+            `semester` TINYINT UNSIGNED NOT NULL,
+            `school_year` VARCHAR(9) NOT NULL,
+            `defaults_initialized` TINYINT(1) NOT NULL DEFAULT 0,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            CONSTRAINT `fk_development_sheet_student` FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
+            UNIQUE KEY `uq_development_sheet_period` (`student_id`, `semester`, `school_year`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS `student_development_items` (
+            `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            `sheet_id` INT UNSIGNED NOT NULL,
+            `section` ENUM('development', 'absence', 'personality', 'habituation') NOT NULL,
+            `label` VARCHAR(200) NOT NULL,
+            `predikat` VARCHAR(5) NULL,
+            `absence_count` INT UNSIGNED NULL,
+            `description` TEXT NULL,
+            `position` INT UNSIGNED NOT NULL DEFAULT 0,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            CONSTRAINT `fk_development_item_sheet` FOREIGN KEY (`sheet_id`) REFERENCES `student_development_sheets`(`id`) ON DELETE CASCADE,
+            INDEX `idx_development_items_order` (`sheet_id`, `section`, `position`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
     // Ensure mata_pelajaran column and guru_tahfidh role exist in users table
     try {
         $pdo->exec("ALTER TABLE `users` ADD COLUMN `mata_pelajaran` VARCHAR(100) NULL AFTER `role`");

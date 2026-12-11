@@ -6,6 +6,7 @@ if (!defined('_SYSTEM_TTFONTS')) {
     define('_SYSTEM_TTFONTS', 'C:/Windows/Fonts/');
 }
 require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/pengembangan_helper.php';
 
 class RaporTemplatePDF extends tFPDF
 {
@@ -704,16 +705,17 @@ function rapor_arab_page(RaporTemplatePDF $pdf, array $student, array $report, a
     $pdf->Cell(65, 5, '(' . $guruNama . ')', 0, 1, 'C');
 }
 
-function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $report): void
+function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $report, array $developmentData = []): void
 {
     rapor_header($pdf, 'PENGEMBANGAN DIRI DAN PEMBIASAAN');
     rapor_student_info($pdf, $student, $report, 57, true);
     $green = [198, 235, 147];
-    $activities = [
-        'Do\'a Harian, sholat, dan surat-surat pendek',
-        'Hafalan Asma\'ul Husna', 'Sholat Sunnah Dhuha Berjama\'ah',
-        'Sholat Fardhu Dhuhur Berjama\'ah', 'Salim kepada Bpk/Ibu guru (datang & pulang)',
-        'Hafal Tahlil dan Yasin', '',
+    $sections = rapor_pengembangan_sections($developmentData);
+    $firstPageLimits = [
+        'development' => 6,
+        'absence' => 3,
+        'personality' => 4,
+        'habituation' => 6,
     ];
 
     $pdf->SetFillColor(...$green);
@@ -727,28 +729,30 @@ function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $r
     rapor_table_cell($pdf, 10, 8, 'NO', 'C');
     rapor_table_cell($pdf, 50, 8, 'Jenis Kegiatan', 'C');
     rapor_table_cell($pdf, 16, 8, 'Predikat', 'C');
-    foreach ($activities as $i => $activity) {
+    foreach (array_slice($sections['development'], 0, $firstPageLimits['development']) as $i => $item) {
         $pdf->SetXY(16, 110 + ($i * 7));
         rapor_table_cell($pdf, 10, 7, (string)($i + 1), 'C');
-        rapor_table_cell($pdf, 50, 7, $activity);
-        rapor_table_cell($pdf, 16, 7);
+        rapor_table_cell($pdf, 50, 7, rapor_text($item['label']));
+        rapor_table_cell($pdf, 16, 7, rapor_text($item['predikat']), 'C');
     }
-    foreach ([['S', 'Sakit'], ['I', 'Izin'], ['A', 'Tanpa Keterangan']] as $i => $absence) {
+    foreach (array_slice($sections['absence'], 0, $firstPageLimits['absence']) as $i => $absence) {
         $pdf->SetXY(100, 102 + ($i * 8));
-        rapor_table_cell($pdf, 30, 8, '(' . $absence[0] . ')', 'C');
-        rapor_table_cell($pdf, 50, 8, $absence[1], 'C');
-        rapor_table_cell($pdf, 16, 8, '-', 'C');
+        $absenceCodes = ['sakit' => 'S', 'izin' => 'I', 'tanpa keterangan' => 'A'];
+        $code = $absenceCodes[strtolower(trim($absence['label']))] ?? '';
+        rapor_table_cell($pdf, 30, 8, '(' . $code . ')', 'C');
+        rapor_table_cell($pdf, 50, 8, rapor_text($absence['label']), 'C');
+        rapor_table_cell($pdf, 16, 8, rapor_text($absence['absence_count'] ?? ''), 'C');
     }
     $pdf->SetFillColor(...$green);
     $pdf->SetFont('Helvetica', 'B', 8);
     $pdf->SetXY(100, 126);
     $pdf->Cell(96, 8, 'Kepribadian', 1, 1, 'C', true);
     $pdf->SetFont('Helvetica', '', 7);
-    foreach (['Perilaku', 'Kedisiplinan', 'Kerapian/Kerajinan', 'Kesehatan'] as $i => $personality) {
+    foreach (array_slice($sections['personality'], 0, $firstPageLimits['personality']) as $i => $personality) {
         $pdf->SetXY(100, 134 + ($i * 7));
         rapor_table_cell($pdf, 15, 7, (string)($i + 1), 'C');
-        rapor_table_cell($pdf, 65, 7, $personality);
-        rapor_table_cell($pdf, 16, 7);
+        rapor_table_cell($pdf, 65, 7, rapor_text($personality['label']));
+        rapor_table_cell($pdf, 16, 7, rapor_text($personality['predikat']), 'C');
     }
 
     $pdf->SetFillColor(...$green);
@@ -759,12 +763,12 @@ function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $r
     $pdf->Cell(35, 8, 'Predikat', 1, 0, 'C', true);
     $pdf->Cell(43, 8, 'Keterangan', 1, 1, 'C', true);
     $pdf->SetFont('Helvetica', '', 7);
-    foreach ($activities as $i => $activity) {
+    foreach (array_slice($sections['habituation'], 0, $firstPageLimits['habituation']) as $i => $item) {
         $pdf->SetXY(16, 170 + ($i * 7));
-        rapor_table_cell($pdf, 12, 7, $i < 6 ? chr(97 + $i) : '', 'C');
-        rapor_table_cell($pdf, 90, 7, $activity);
-        rapor_table_cell($pdf, 35, 7);
-        rapor_table_cell($pdf, 43, 7);
+        rapor_table_cell($pdf, 12, 7, $i < 26 ? chr(97 + $i) : (string)($i + 1), 'C');
+        rapor_table_cell($pdf, 90, 7, rapor_text($item['label']));
+        rapor_table_cell($pdf, 35, 7, rapor_text($item['predikat']), 'C');
+        rapor_table_cell($pdf, 43, 7, rapor_text($item['description']));
     }
 
     $catatanWaliKelas = trim((string)($report['catatan_wali_kelas'] ?? ''));
@@ -800,6 +804,56 @@ function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $r
     $pdf->Cell(60, 5, '(' . $namaWaliSiswa . ')', 0, 0, 'C');
     $pdf->Cell(60, 5, '(' . $namaWk . ')', 0, 0, 'C');
     $pdf->Cell(60, 5, '(' . $namaKepala . ')', 0, 1, 'C');
+
+    $continuedSections = [];
+    foreach ($firstPageLimits as $section => $limit) {
+        $continuedSections[$section] = array_slice($sections[$section], $limit);
+    }
+
+    $sectionTitles = [
+        'development' => 'Pengembangan Diri',
+        'absence' => 'Ketidakhadiran',
+        'personality' => 'Kepribadian',
+        'habituation' => 'Kegiatan Belajar Pembiasaan',
+    ];
+    foreach ($continuedSections as $section => $items) {
+        if (empty($items)) {
+            continue;
+        }
+
+        foreach (array_chunk($items, 28) as $pageIndex => $pageItems) {
+            rapor_header($pdf, 'PENGEMBANGAN DIRI DAN PEMBIASAAN (LANJUTAN)');
+            rapor_student_info($pdf, $student, $report, 57, true);
+            $pdf->SetFillColor(...$green);
+            $pdf->SetFont('Helvetica', 'B', 9);
+            $pdf->SetXY(16, 84);
+            $pdf->Cell(180, 8, $sectionTitles[$section] . ($pageIndex > 0 ? ' (LANJUTAN)' : ''), 1, 1, 'C', true);
+            $pdf->SetFont('Helvetica', 'B', 8);
+            $pdf->SetXY(16, 92);
+            rapor_table_cell($pdf, 10, 8, 'NO', 'C');
+            rapor_table_cell($pdf, 105, 8, $section === 'absence' ? 'Jenis Ketidakhadiran' : 'Kegiatan');
+            if ($section === 'habituation') {
+                rapor_table_cell($pdf, 25, 8, 'Predikat', 'C');
+                rapor_table_cell($pdf, 40, 8, 'Keterangan', 'C');
+            } else {
+                rapor_table_cell($pdf, 40, 8, $section === 'absence' ? 'Jumlah' : 'Predikat', 'C');
+            }
+            $pdf->SetFont('Helvetica', '', 7);
+            foreach ($pageItems as $index => $item) {
+                $rowY = 100 + ($index * 7);
+                $pdf->SetXY(16, $rowY);
+                rapor_table_cell($pdf, 10, 7, (string)(($pageIndex * 28) + $index + $firstPageLimits[$section] + 1), 'C');
+                rapor_table_cell($pdf, 105, 7, rapor_text($item['label']));
+                if ($section === 'habituation') {
+                    rapor_table_cell($pdf, 25, 7, rapor_text($item['predikat']), 'C');
+                    rapor_table_cell($pdf, 40, 7, rapor_text($item['description']));
+                } else {
+                    $value = $section === 'absence' ? ($item['absence_count'] ?? '') : $item['predikat'];
+                    rapor_table_cell($pdf, 40, 7, rapor_text($value), 'C');
+                }
+            }
+        }
+    }
 }
 
 function generate_rapor_pdf(
@@ -811,7 +865,8 @@ function generate_rapor_pdf(
     string $filename = 'rapor.pdf',
     array $arabicGrades = [],
     array $arabicNotes = [],
-    array $tahfidhNotes = []
+    array $tahfidhNotes = [],
+    array $developmentData = []
 ): string {
     // Pastikan nama_wali_kelas otomatis terisi sesuai kelas murid jika belum terisi
     if (empty($report['nama_wali_kelas']) && !empty($student['kelas'])) {
@@ -850,6 +905,18 @@ function generate_rapor_pdf(
         }
     }
 
+    if (empty($developmentData) && !empty($student['id'])) {
+        global $pdo;
+        if (isset($pdo) && $pdo instanceof PDO) {
+            $developmentData = load_rapor_pengembangan(
+                $pdo,
+                (int)$student['id'],
+                (int)($report['semester'] ?? 2),
+                (string)($report['school_year'] ?? '2025/2026')
+            );
+        }
+    }
+
     // Fallback bila tetap kosong: ambil dari academicGrades yang bermapel arab
     if (empty($arabicGrades)) {
         $arabicGrades = array_values(array_filter($academicGrades, static function (array $grade): bool {
@@ -868,7 +935,7 @@ function generate_rapor_pdf(
     $pdf->AddPage(); rapor_academic_page($pdf, $student, $report, $academicGrades, 'HASIL SUMATIF TENGAH SEMESTER');
     $pdf->AddPage(); rapor_arab_page($pdf, $student, $report, $arabicGrades, $arabicNotes);
     $pdf->AddPage(); rapor_tahfidh_page($pdf, $student, $report, $tahfidhGrades, $tahfidhNotes);
-    $pdf->AddPage(); rapor_pengembangan_page($pdf, $student, $report);
+    $pdf->AddPage(); rapor_pengembangan_page($pdf, $student, $report, $developmentData);
     if ($dest === 'I' || $dest === 'D') { if (!headers_sent()) { header('Content-Type: application/pdf'); header('Content-Disposition: ' . ($dest === 'D' ? 'attachment' : 'inline') . '; filename="' . $filename . '"'); header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0'); header('Pragma: no-cache'); header('Expires: 0'); } }
     return $pdf->Output($dest, $filename);
 }

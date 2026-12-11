@@ -84,6 +84,16 @@ $isGuruMapel = ($userRole === 'staff');
                 <span>Manajemen Cetak PDF</span>
             </a>
         </li>
+        <?php if ($isAdmin || $isWaliKelas): ?>
+        <li>
+            <a href="<?= e(base_url('/staff/pengembangan/index.php')) ?>" class="<?= in_array($activeMenu, ['pengembangan', 'input_pengembangan'], true) ? 'active' : '' ?>">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                    <path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Input Pengembangan Santri</span>
+            </a>
+        </li>
+        <?php endif; ?>
         <li>
             <a href="<?= e(base_url('/staff/riwayat/index.php')) ?>" class="<?= $activeMenu === 'riwayat' ? 'active' : '' ?>">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none">

@@ -114,7 +114,35 @@ CREATE TABLE IF NOT EXISTS `reports` (
     INDEX `idx_reports_search` (`status`, `school_year`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 7. Catatan tanda tangan Tahfidh
+-- 7. Data pengembangan diri, ketidakhadiran, kepribadian, dan pembiasaan
+CREATE TABLE IF NOT EXISTS `student_development_sheets` (
+    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `student_id` INT UNSIGNED NOT NULL,
+    `semester` TINYINT UNSIGNED NOT NULL,
+    `school_year` VARCHAR(9) NOT NULL,
+    `defaults_initialized` TINYINT(1) NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_development_sheet_student` FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
+    UNIQUE KEY `uq_development_sheet_period` (`student_id`, `semester`, `school_year`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `student_development_items` (
+    `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    `sheet_id` INT UNSIGNED NOT NULL,
+    `section` ENUM('development', 'absence', 'personality', 'habituation') NOT NULL,
+    `label` VARCHAR(200) NOT NULL,
+    `predikat` VARCHAR(5) NULL,
+    `absence_count` INT UNSIGNED NULL,
+    `description` TEXT NULL,
+    `position` INT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT `fk_development_item_sheet` FOREIGN KEY (`sheet_id`) REFERENCES `student_development_sheets`(`id`) ON DELETE CASCADE,
+    INDEX `idx_development_items_order` (`sheet_id`, `section`, `position`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Catatan tanda tangan Tahfidh
 CREATE TABLE IF NOT EXISTS `tahfidh_notes` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `student_id` INT UNSIGNED NOT NULL,
@@ -129,7 +157,7 @@ CREATE TABLE IF NOT EXISTS `tahfidh_notes` (
     UNIQUE KEY `uq_tahfidh_student_period_note` (`student_id`, `semester`, `school_year`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 8. Master mata pelajaran
+-- 9. Master mata pelajaran
 CREATE TABLE IF NOT EXISTS `subjects` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `nama_mapel` VARCHAR(100) NOT NULL UNIQUE,
@@ -138,7 +166,7 @@ CREATE TABLE IF NOT EXISTS `subjects` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 9. Master kategori Tahfidh
+-- 10. Master kategori Tahfidh
 CREATE TABLE IF NOT EXISTS `tahfidh_categories` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `nama_kategori` VARCHAR(150) NOT NULL UNIQUE,
@@ -147,7 +175,7 @@ CREATE TABLE IF NOT EXISTS `tahfidh_categories` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 10. Tabel Master Elemen Bahasa Arab
+-- 11. Tabel Master Elemen Bahasa Arab
 CREATE TABLE IF NOT EXISTS `arabic_categories` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `nama_kategori` VARCHAR(150) NOT NULL UNIQUE,
@@ -155,7 +183,7 @@ CREATE TABLE IF NOT EXISTS `arabic_categories` (
     `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 11. Tabel Nilai Bahasa Arab (4 Elemen Capaian Pembelajaran)
+-- 12. Tabel Nilai Bahasa Arab (4 Elemen Capaian Pembelajaran)
 CREATE TABLE IF NOT EXISTS `arabic_grades` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `student_id` INT UNSIGNED NOT NULL,
@@ -172,7 +200,7 @@ CREATE TABLE IF NOT EXISTS `arabic_grades` (
     INDEX `idx_arabic_student_period` (`student_id`, `semester`, `school_year`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 12. Tabel Catatan / Saran Rapor Bahasa Arab
+-- 13. Tabel Catatan / Saran Rapor Bahasa Arab
 CREATE TABLE IF NOT EXISTS `arabic_notes` (
     `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     `student_id` INT UNSIGNED NOT NULL,

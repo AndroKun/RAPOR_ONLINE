@@ -162,3 +162,14 @@ function require_student_manage_access(): void
     }
 }
 
+function require_development_access(): void
+{
+    require_login();
+    $user = current_user();
+    $role = $user['role'] ?? 'staff';
+    if ($role !== 'admin' && $role !== 'wali_kelas') {
+        set_flash('danger', 'Akses ditolak: Menu Input Pengembangan Santri hanya dapat diakses oleh Administrator dan Wali Kelas.');
+        redirect('/staff/dashboard.php');
+    }
+}
+

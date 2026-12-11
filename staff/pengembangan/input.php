@@ -40,52 +40,7 @@ if (($user['role'] ?? '') === 'wali_kelas') {
     }
 }
 
-$defaults = rapor_pengembangan_default_items();
-$pdo->beginTransaction();
-try {
-    $stmtCreateSheet = $pdo->prepare(
-        'INSERT IGNORE INTO student_development_sheets (student_id, semester, school_year)
-         VALUES (:sid, :sem, :sy)'
-    );
-    $stmtCreateSheet->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
-
-    $stmtSheet = $pdo->prepare(
-        'SELECT id, defaults_initialized FROM student_development_sheets
-         WHERE student_id = :sid AND semester = :sem AND school_year = :sy FOR UPDATE'
-    );
-    $stmtSheet->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
-    $sheet = $stmtSheet->fetch();
-    if (!$sheet) {
-        throw new RuntimeException('Data pengembangan santri gagal disiapkan.');
-    }
-
-    if ((int)$sheet['defaults_initialized'] === 0) {
-        $stmtDefault = $pdo->prepare(
-            'INSERT INTO student_development_items (sheet_id, section, label, position)
-             VALUES (:sheet_id, :section, :label, :position)'
-        );
-        $positions = [];
-        foreach ($defaults as $item) {
-            $section = $item['section'];
-            $position = $positions[$section] ?? 0;
-            $stmtDefault->execute([
-                'sheet_id' => $sheet['id'],
-                'section' => $section,
-                'label' => $item['label'],
-                'position' => $position,
-            ]);
-            $positions[$section] = $position + 1;
-        }
-        $stmtMarkSeeded = $pdo->prepare('UPDATE student_development_sheets SET defaults_initialized = 1 WHERE id = :id');
-        $stmtMarkSeeded->execute(['id' => $sheet['id']]);
-    }
-    $pdo->commit();
-} catch (Throwable $exception) {
-    if ($pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-    throw $exception;
-}
+$sheetId = ensure_rapor_pengembangan_sheet($pdo, $studentId, $semester, $schoolYear);
 
 $errors = [];
 $reportStmt = $pdo->prepare(
@@ -169,7 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->beginTransaction();
             $stmtDelete = $pdo->prepare('DELETE FROM student_development_items WHERE sheet_id = :sheet_id');
-            $stmtDelete->execute(['sheet_id' => $sheet['id']]);
+            $stmtDelete->execute(['sheet_id' => $sheetId]);
             $stmtInsert = $pdo->prepare(
                 'INSERT INTO student_development_items
                     (sheet_id, section, label, predikat, absence_count, description, position)
@@ -178,7 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($rowsToSave as $section => $sectionRows) {
                 foreach ($sectionRows as $position => $row) {
                     $stmtInsert->execute([
-                        'sheet_id' => $sheet['id'],
+                        'sheet_id' => $sheetId,
                         'section' => $section,
                         'label' => $row['label'],
                         'predikat' => $row['predikat'],
@@ -224,7 +179,7 @@ $stmtItems = $pdo->prepare(
      FROM student_development_items WHERE sheet_id = :sheet_id
      ORDER BY section ASC, position ASC, id ASC'
 );
-$stmtItems->execute(['sheet_id' => $sheet['id']]);
+$stmtItems->execute(['sheet_id' => $sheetId]);
 $items = $stmtItems->fetchAll();
 $sectionItems = [
     'development' => [],

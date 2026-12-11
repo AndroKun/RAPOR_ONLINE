@@ -15,6 +15,95 @@ class RaporTemplatePDF extends tFPDF
         parent::SetFont($family === 'Helvetica' ? 'Times' : $family, $style, $size);
     }
 
+    public function CellFit($width, $height, $text = '', $border = 0, $line = 0, $align = '', $fill = false, $link = ''): void
+    {
+        $text = preg_replace('/\s+/u', ' ', (string)$text) ?? (string)$text;
+        $originalFontSize = $this->FontSizePt;
+        $availableWidth = max(0.1, $width - (2 * $this->cMargin));
+        $textWidth = $this->GetStringWidth($text);
+        if ($textWidth > $availableWidth && $textWidth > 0) {
+            $this->SetFontSize($originalFontSize * ($availableWidth / $textWidth));
+        }
+
+        try {
+            parent::Cell($width, $height, $text, $border, $line, $align, $fill, $link);
+        } finally {
+            if ($this->FontSizePt !== $originalFontSize) {
+                $this->SetFontSize($originalFontSize);
+            }
+        }
+    }
+
+    public function MultiCellFit($width, $height, $lineHeight, $text): void
+    {
+        $originalFontSize = $this->FontSizePt;
+        $availableWidth = max(0.1, $width - (2 * $this->cMargin));
+        $text = str_replace("\r", '', (string)$text);
+        $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
+        $paragraphs = explode("\n", $text);
+
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $lineCount = 1;
+            $lineWidth = 0.0;
+            foreach ($paragraphs as $paragraphIndex => $paragraph) {
+                if ($paragraphIndex > 0) {
+                    $lineCount++;
+                    $lineWidth = 0.0;
+                }
+
+                $words = preg_split('/ +/u', trim($paragraph), -1, PREG_SPLIT_NO_EMPTY);
+                if ($words === false) {
+                    $words = preg_split('/ +/', trim($paragraph), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                }
+                foreach ($words as $word) {
+                    $wordWidth = $this->GetStringWidth($word);
+                    if ($wordWidth <= $availableWidth) {
+                        $spaceWidth = $lineWidth > 0 ? $this->GetStringWidth(' ') : 0;
+                        if ($lineWidth > 0 && $lineWidth + $spaceWidth + $wordWidth > $availableWidth) {
+                            $lineCount++;
+                            $lineWidth = $wordWidth;
+                        } else {
+                            $lineWidth += $spaceWidth + $wordWidth;
+                        }
+                        continue;
+                    }
+
+                    if ($lineWidth > 0) {
+                        $lineCount++;
+                        $lineWidth = 0.0;
+                    }
+                    $characters = preg_split('//u', $word, -1, PREG_SPLIT_NO_EMPTY);
+                    if ($characters === false) {
+                        $characters = str_split($word);
+                    }
+                    foreach ($characters as $character) {
+                        $characterWidth = $this->GetStringWidth($character);
+                        if ($lineWidth > 0 && $lineWidth + $characterWidth > $availableWidth) {
+                            $lineCount++;
+                            $lineWidth = $characterWidth;
+                        } else {
+                            $lineWidth += $characterWidth;
+                        }
+                    }
+                }
+            }
+
+            $requiredHeight = $lineCount * $lineHeight;
+            if ($requiredHeight <= $height || $this->FontSizePt <= 0.1) {
+                break;
+            }
+            $this->SetFontSize(max(0.1, $this->FontSizePt * ($height / $requiredHeight) * 0.95));
+        }
+
+        try {
+            $this->MultiCell($width, $lineHeight, $text);
+        } finally {
+            if ($this->FontSizePt !== $originalFontSize) {
+                $this->SetFontSize($originalFontSize);
+            }
+        }
+    }
+
     public function Image($file, $x = null, $y = null, $w = 0, $h = 0, $type = '', $link = ''): void
     {
         parent::Image($file, $x, $y, $w, $h, $type, $link);
@@ -260,7 +349,7 @@ function rapor_student_info(RaporTemplatePDF $pdf, array $student, array $report
 
 function rapor_table_cell(RaporTemplatePDF $pdf, float $width, float $height, string $value = '', string $align = 'L', bool $fill = false): void
 {
-    $pdf->Cell($width, $height, $value, 1, 0, $align, $fill);
+    $pdf->CellFit($width, $height, $value, 1, 0, $align, $fill);
 }
 
 function rapor_biodata(RaporTemplatePDF $pdf, array $student, ?array $report = null): void
@@ -300,7 +389,14 @@ function rapor_biodata(RaporTemplatePDF $pdf, array $student, ?array $report = n
     $pdf->SetXY(125, 290); $pdf->Cell(65, 5, '(' . $namaKepala . ')', 0, 1, 'C');
 }
 
-function rapor_academic_page(RaporTemplatePDF $pdf, array $student, array $report, array $grades, string $title): void
+function rapor_academic_page(
+    RaporTemplatePDF $pdf,
+    array $student,
+    array $report,
+    array $grades,
+    string $title,
+    array $developmentData = []
+): void
 {
     rapor_header($pdf, $title);
     rapor_student_info($pdf, $student, $report, 57, true);
@@ -402,20 +498,29 @@ function rapor_academic_page(RaporTemplatePDF $pdf, array $student, array $repor
     $pdf->SetXY(110, 230);
     $pdf->Cell(86, 7, 'Ketidakhadiran', 1, 1, 'C', true);
 
+    $developmentSections = rapor_pengembangan_sections($developmentData);
+    $personalityItems = array_slice($developmentSections['personality'], 0, 4);
+    $absenceItems = array_slice($developmentSections['absence'], 0, 4);
     $pdf->SetFont('Helvetica', '', 7);
-    foreach (['Perilaku', 'Kedisiplinan', 'Kerapian/Kerajinan', 'Kesehatan'] as $i => $personality) {
+    for ($i = 0; $i < 4; $i++) {
+        $personality = $personalityItems[$i] ?? [];
         $rowY = 237 + ($i * 5.5);
         $pdf->SetXY(16, $rowY);
         rapor_table_cell($pdf, 12, 5.5, (string)($i + 1), 'C');
-        rapor_table_cell($pdf, 52, 5.5, $personality);
-        rapor_table_cell($pdf, 22, 5.5);
+        rapor_table_cell($pdf, 52, 5.5, (string)($personality['label'] ?? ''));
+        rapor_table_cell($pdf, 22, 5.5, (string)($personality['predikat'] ?? ''), 'C');
     }
-    foreach ([['S', 'Sakit'], ['I', 'Izin'], ['A', 'Tanpa Keterangan']] as $i => $absence) {
+    $absenceCodes = ['sakit' => 'S', 'izin' => 'I', 'tanpa keterangan' => 'A'];
+    for ($i = 0; $i < 4; $i++) {
+        $absence = $absenceItems[$i] ?? [];
+        $absenceLabel = (string)($absence['label'] ?? '');
+        $absenceCode = $absenceCodes[strtolower(trim($absenceLabel))] ?? '';
+        $absenceCount = trim((string)($absence['absence_count'] ?? ''));
         $rowY = 237 + ($i * 5.5);
         $pdf->SetXY(110, $rowY);
-        rapor_table_cell($pdf, 15, 5.5, '(' . $absence[0] . ')', 'C');
-        rapor_table_cell($pdf, 50, 5.5, $absence[1]);
-        rapor_table_cell($pdf, 21, 5.5, '-');
+        rapor_table_cell($pdf, 15, 5.5, $absenceCode !== '' ? '(' . $absenceCode . ')' : '', 'C');
+        rapor_table_cell($pdf, 50, 5.5, $absenceLabel);
+        rapor_table_cell($pdf, 21, 5.5, $absenceCount !== '' ? $absenceCount : '-', 'C');
     }
 
     $catatanWaliKelas = trim((string)($report['catatan_wali_kelas'] ?? ''));
@@ -430,12 +535,12 @@ function rapor_academic_page(RaporTemplatePDF $pdf, array $student, array $repor
     if ($catatanWaliKelas !== '') {
         $pdf->SetFont('Helvetica', '', 8.5);
         $pdf->SetXY(18, 270);
-        $pdf->MultiCell(176, 4, $catatanWaliKelas);
+        $pdf->MultiCellFit(176, 5, 4, $catatanWaliKelas);
     }
     if ($catatanWaliMurid !== '') {
         $pdf->SetFont('Helvetica', '', 8.5);
         $pdf->SetXY(18, 282);
-        $pdf->MultiCell(176, 4, $catatanWaliMurid);
+        $pdf->MultiCellFit(176, 6, 4, $catatanWaliMurid);
     }
 
     $namaWaliKelas = rapor_text($report['nama_wali_kelas'] ?? '', 'Nama Walas');
@@ -559,7 +664,7 @@ function rapor_tahfidh_page(RaporTemplatePDF $pdf, array $student, array $report
     $pdf->Cell(80, 6, 'Saran - saran :', 0, 1);
     for ($i = 1; $i <= 3; $i++) {
         $pdf->SetX(22);
-        $pdf->Cell(165, 7, $i . '. ' . trim((string)($notes['saran_' . $i] ?? '')), 0, 1);
+        $pdf->CellFit(165, 7, $i . '. ' . trim((string)($notes['saran_' . $i] ?? '')), 0, 1);
     }
 
     $pdf->SetFont('ArialUnicode', 'B', 17);
@@ -692,7 +797,7 @@ function rapor_arab_page(RaporTemplatePDF $pdf, array $student, array $report, a
     for ($i = 1; $i <= 4; $i++) {
         $pdf->SetX(22);
         $saranText = trim((string)($notes['saran_' . $i] ?? ''));
-        $pdf->Cell(165, 6, $i . '. ' . $saranText, 0, 1);
+        $pdf->CellFit(165, 6, $i . '. ' . $saranText, 0, 1);
     }
     
     // Tanda Tangan Guru Pengampu
@@ -781,8 +886,8 @@ function rapor_pengembangan_page(RaporTemplatePDF $pdf, array $student, array $r
     $pdf->SetXY(18, 239);
     $pdf->Cell(176, 5, 'Catatan Wali Murid :', 0, 1);
     $pdf->SetFont('Helvetica', '', 7);
-    if ($catatanWaliKelas !== '') { $pdf->SetXY(18, 229); $pdf->MultiCell(176, 3, $catatanWaliKelas); }
-    if ($catatanWaliMurid !== '') { $pdf->SetXY(18, 244); $pdf->MultiCell(176, 3, $catatanWaliMurid); }
+    if ($catatanWaliKelas !== '') { $pdf->SetXY(18, 229); $pdf->MultiCellFit(176, 8, 3, $catatanWaliKelas); }
+    if ($catatanWaliMurid !== '') { $pdf->SetXY(18, 244); $pdf->MultiCellFit(176, 8, 3, $catatanWaliMurid); }
 
     $namaWk = rapor_text($report['nama_wali_kelas'] ?? '', 'Nama Wali Kelas');
     $namaKepala = rapor_text($report['nama_kepala_madrasah'] ?? ($student['nama_kepala_madrasah'] ?? ''), 'Nama Kepala Sekolah');
@@ -931,8 +1036,8 @@ function generate_rapor_pdf(
     if (ob_get_level()) ob_end_clean();
     $pdf = new RaporTemplatePDF('P', 'mm', [215, 330]); $pdf->SetMargins(14, 10, 14); $pdf->SetAutoPageBreak(false);
     $pdf->AddPage(); rapor_biodata($pdf, $student, $report);
-    $pdf->AddPage(); rapor_academic_page($pdf, $student, $report, $academicGrades, 'LAPORAN HASIL BELAJAR SEMESTER');
-    $pdf->AddPage(); rapor_academic_page($pdf, $student, $report, $academicGrades, 'HASIL SUMATIF TENGAH SEMESTER');
+    $pdf->AddPage(); rapor_academic_page($pdf, $student, $report, $academicGrades, 'LAPORAN HASIL BELAJAR SEMESTER', $developmentData);
+    $pdf->AddPage(); rapor_academic_page($pdf, $student, $report, $academicGrades, 'HASIL SUMATIF TENGAH SEMESTER', $developmentData);
     $pdf->AddPage(); rapor_arab_page($pdf, $student, $report, $arabicGrades, $arabicNotes);
     $pdf->AddPage(); rapor_tahfidh_page($pdf, $student, $report, $tahfidhGrades, $tahfidhNotes);
     $pdf->AddPage(); rapor_pengembangan_page($pdf, $student, $report, $developmentData);

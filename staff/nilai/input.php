@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/koneksi.php';
 require_once __DIR__ . '/../../includes/fungsi.php';
 require_once __DIR__ . '/../../includes/auth.php';
+require_once __DIR__ . '/../../includes/pengembangan_helper.php';
 
 require_academic_access();
 
@@ -25,10 +26,45 @@ if (!$student) {
 
 $user = current_user();
 $isAdmin = (($user['role'] ?? '') === 'admin');
+$isWaliKelas = (($user['role'] ?? '') === 'wali_kelas');
+$canManageDevelopment = $isAdmin || $isWaliKelas;
 $teacherMapel = trim((string)($user['mata_pelajaran'] ?? ''));
+
+if ($isWaliKelas) {
+    $waliKelas = current_user_wali_kelas_class();
+    $allowedClasses = $waliKelas !== null ? class_filter_aliases($waliKelas) : [];
+    if (!in_array($student['kelas'], $allowedClasses, true)) {
+        http_response_code(403);
+        exit('403 - Akses ditolak. Wali Kelas hanya dapat mengelola siswa di kelas tugasnya.');
+    }
+}
 
 $semester = (int)($_GET['semester'] ?? 2);
 $schoolYear = trim($_GET['school_year'] ?? '2025/2026');
+
+$developmentSheetId = null;
+$supplementarySections = ['absence' => [], 'personality' => []];
+$supplementaryNotes = ['catatan_wali_kelas' => '', 'catatan_wali_murid' => ''];
+if ($canManageDevelopment) {
+    $developmentSheetId = ensure_rapor_pengembangan_sheet($pdo, (int)$studentId, $semester, $schoolYear);
+    $developmentData = load_rapor_pengembangan($pdo, (int)$studentId, $semester, $schoolYear);
+    $developmentSections = rapor_pengembangan_sections($developmentData);
+    $supplementarySections = [
+        'absence' => $developmentSections['absence'],
+        'personality' => $developmentSections['personality'],
+    ];
+
+    $stmtReportNotes = $pdo->prepare(
+        'SELECT catatan_wali_kelas, catatan_wali_murid FROM reports
+         WHERE student_id = :sid AND semester = :sem AND school_year = :sy LIMIT 1'
+    );
+    $stmtReportNotes->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
+    $savedNotes = $stmtReportNotes->fetch() ?: [];
+    $supplementaryNotes = [
+        'catatan_wali_kelas' => (string)($savedNotes['catatan_wali_kelas'] ?? ''),
+        'catatan_wali_murid' => (string)($savedNotes['catatan_wali_murid'] ?? ''),
+    ];
+}
 
 $pageTitle = 'Input Nilai ' . ($isAdmin ? 'Akademik' : $teacherMapel) . ' - ' . $student['nama'];
 $contentTitle = $isAdmin ? 'Input Nilai Akademik Siswa' : 'Input Nilai: ' . ($teacherMapel ?: 'Mata Pelajaran Anda');
@@ -112,14 +148,85 @@ if ($isAdmin) {
 }
 
 $errors = [];
+$academicDescriptionMaxLength = 30;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
     $scores = $_POST['scores'] ?? [];
     $descriptions = $_POST['descriptions'] ?? [];
+    $supplementaryRows = ['absence' => [], 'personality' => []];
 
-    try {
+    if ($canManageDevelopment) {
+        $submittedEntries = $_POST['entries'] ?? [];
+        if (!is_array($submittedEntries)) {
+            $errors[] = 'Format data tabel pengembangan tidak valid.';
+            $submittedEntries = [];
+        }
+
+        foreach (['absence', 'personality'] as $section) {
+            $sectionRows = $submittedEntries[$section] ?? [];
+            if (!is_array($sectionRows)) {
+                $errors[] = 'Format baris pada tabel pengembangan tidak valid.';
+                continue;
+            }
+
+            foreach ($sectionRows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $label = trim((string)($row['label'] ?? ''));
+                if ($label === '') {
+                    continue;
+                }
+                if (mb_strlen($label, 'UTF-8') > 200) {
+                    $errors[] = 'Nama kategori maksimal 200 karakter.';
+                    continue;
+                }
+
+                if ($section === 'absence') {
+                    $rawCount = trim((string)($row['absence_count'] ?? ''));
+                    $absenceCount = null;
+                    if ($rawCount !== '') {
+                        $validatedCount = filter_var($rawCount, FILTER_VALIDATE_INT);
+                        if ($validatedCount === false || $validatedCount < 0 || $validatedCount > 4294967295) {
+                            $errors[] = 'Jumlah ketidakhadiran harus berupa angka nol atau lebih.';
+                            continue;
+                        }
+                        $absenceCount = $validatedCount;
+                    }
+                    $supplementaryRows[$section][] = [
+                        'label' => $label,
+                        'predikat' => null,
+                        'absence_count' => $absenceCount,
+                    ];
+                    continue;
+                }
+
+                $predikat = strtoupper(trim((string)($row['predikat'] ?? '')));
+                if ($predikat !== '' && !in_array($predikat, ['A', 'B', 'C', 'D', 'E'], true)) {
+                    $errors[] = 'Predikat kepribadian harus A, B, C, D, atau E.';
+                    continue;
+                }
+                $supplementaryRows[$section][] = [
+                    'label' => $label,
+                    'predikat' => $predikat !== '' ? $predikat : null,
+                    'absence_count' => null,
+                ];
+            }
+        }
+
+        $supplementaryNotes['catatan_wali_kelas'] = trim((string)($_POST['catatan_wali_kelas'] ?? ''));
+        $supplementaryNotes['catatan_wali_murid'] = trim((string)($_POST['catatan_wali_murid'] ?? ''));
+        foreach ($supplementaryNotes as $note) {
+            if (mb_strlen($note, 'UTF-8') > 10000) {
+                $errors[] = 'Catatan wali maksimal 10.000 karakter.';
+                break;
+            }
+        }
+    }
+
+    if (empty($errors)) try {
         $pdo->beginTransaction();
 
         $stmtInsert = $pdo->prepare("
@@ -142,6 +249,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $desc = trim((string)($descriptions[$i] ?? ''));
 
                 if ($subj !== '' && $scoreVal !== '') {
+                    if (mb_strlen($desc, 'UTF-8') > $academicDescriptionMaxLength) {
+                        throw new Exception("Keterangan capaian maksimal {$academicDescriptionMaxLength} karakter.");
+                    }
                     if (!is_numeric($scoreVal)) {
                         throw new Exception("Nilai mata pelajaran '{$subj}' harus berupa angka.");
                     }
@@ -169,6 +279,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $desc = trim((string)($descriptions[0] ?? ''));
 
             if ($scoreVal !== '') {
+                if (mb_strlen($desc, 'UTF-8') > $academicDescriptionMaxLength) {
+                    throw new Exception("Keterangan capaian maksimal {$academicDescriptionMaxLength} karakter.");
+                }
                 if (!is_numeric($scoreVal)) {
                     throw new Exception("Nilai mata pelajaran '{$subj}' harus berupa angka.");
                 }
@@ -198,6 +311,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        if ($canManageDevelopment && $developmentSheetId !== null) {
+            $stmtDeleteSupplementary = $pdo->prepare(
+                "DELETE FROM student_development_items
+                 WHERE sheet_id = :sheet_id AND section IN ('absence', 'personality')"
+            );
+            $stmtDeleteSupplementary->execute(['sheet_id' => $developmentSheetId]);
+
+            $stmtInsertSupplementary = $pdo->prepare(
+                'INSERT INTO student_development_items
+                    (sheet_id, section, label, predikat, absence_count, position)
+                 VALUES (:sheet_id, :section, :label, :predikat, :absence_count, :position)'
+            );
+            foreach ($supplementaryRows as $section => $rows) {
+                foreach ($rows as $position => $row) {
+                    $stmtInsertSupplementary->execute([
+                        'sheet_id' => $developmentSheetId,
+                        'section' => $section,
+                        'label' => $row['label'],
+                        'predikat' => $row['predikat'],
+                        'absence_count' => $row['absence_count'],
+                        'position' => $position,
+                    ]);
+                }
+            }
+
+            $stmtSaveNotes = $pdo->prepare(
+                "INSERT INTO reports
+                    (student_id, semester, school_year, catatan_wali_kelas, catatan_wali_murid)
+                 VALUES (:sid, :sem, :sy, :catatan_wali_kelas, :catatan_wali_murid)
+                 ON DUPLICATE KEY UPDATE
+                    catatan_wali_kelas = VALUES(catatan_wali_kelas),
+                    catatan_wali_murid = VALUES(catatan_wali_murid),
+                    updated_at = NOW()"
+            );
+            $stmtSaveNotes->execute([
+                'sid' => $studentId,
+                'sem' => $semester,
+                'sy' => $schoolYear,
+                'catatan_wali_kelas' => $supplementaryNotes['catatan_wali_kelas'] !== '' ? $supplementaryNotes['catatan_wali_kelas'] : null,
+                'catatan_wali_murid' => $supplementaryNotes['catatan_wali_murid'] !== '' ? $supplementaryNotes['catatan_wali_murid'] : null,
+            ]);
+        }
+
         // Cek kelengkapan nilai untuk update status rapor (ready / draft)
         $stmtAcademic = $pdo->prepare("SELECT COUNT(*) FROM academic_grades WHERE student_id = :sid AND semester = :sem AND school_year = :sy");
         $stmtAcademic->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
@@ -222,8 +378,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         set_flash('success', "{$subjectMsg} untuk {$student['nama']} berhasil disimpan.");
         redirect('/staff/nilai/index.php?semester=' . $semester . '&school_year=' . urlencode($schoolYear) . '&kelas=' . urlencode($student['kelas']));
     } catch (Exception $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         $errors[] = $e->getMessage();
+    }
+
+    if ($canManageDevelopment && !empty($errors)) {
+        foreach (['absence', 'personality'] as $section) {
+            if (isset($submittedEntries[$section]) && is_array($submittedEntries[$section])) {
+                $supplementarySections[$section] = array_values(array_filter($submittedEntries[$section], 'is_array'));
+            }
+        }
+    }
+
+    if (!empty($errors)) {
+        if ($isAdmin && isset($_POST['subjects'], $_POST['scores'], $_POST['descriptions'])
+            && is_array($_POST['subjects']) && is_array($_POST['scores']) && is_array($_POST['descriptions'])) {
+            $initialRows = [];
+            foreach ($_POST['subjects'] as $index => $subject) {
+                $score = trim((string)($_POST['scores'][$index] ?? ''));
+                $initialRows[] = [
+                    'subject' => trim((string)$subject),
+                    'score' => $score,
+                    'predikat' => $defaultPredicate($score),
+                    'description' => trim((string)($_POST['descriptions'][$index] ?? '')),
+                ];
+            }
+        } elseif (!$isAdmin && isset($_POST['descriptions']) && is_array($_POST['descriptions'])) {
+            $initialRows[0]['score'] = trim((string)($_POST['scores'][0] ?? ''));
+            $initialRows[0]['description'] = trim((string)($_POST['descriptions'][0] ?? ''));
+        }
     }
 }
 
@@ -302,7 +487,7 @@ require_once __DIR__ . '/../../includes/header.php';
                     <th style="width: 45px;" class="num">No</th>
                     <th style="min-width: 250px;">Mata Pelajaran</th>
                     <th style="width: 120px;" class="num">Nilai (0–100)</th>
-                    <th>Capaian Kompetensi / Catatan Guru</th>
+                    <th>Capaian Kompetensi / Catatan Guru (maks. <?= $academicDescriptionMaxLength ?> karakter)</th>
                     <?php if ($isAdmin): ?>
                         <th style="width: 60px; text-align: center;">Aksi</th>
                     <?php endif; ?>
@@ -359,7 +544,7 @@ require_once __DIR__ . '/../../includes/header.php';
                                    style="width: 100px; padding: 8px 10px; font-size: 14px; text-align: center; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; font-family: inherit;">
                         </td>
                         <td data-label="Catatan Guru">
-                            <input type="text" name="descriptions[]" value="<?= e($valDesc) ?>" placeholder="Contoh: Sangat baik dalam memahami materi pembelajaran..." 
+                            <input type="text" name="descriptions[]" value="<?= e($valDesc) ?>" maxlength="<?= $academicDescriptionMaxLength ?>" placeholder="Maks. <?= $academicDescriptionMaxLength ?> karakter"
                                    style="width: 100%; padding: 8px 12px; font-size: 13.5px; border: 1px solid var(--line); border-radius: 8px; font-family: inherit;">
                         </td>
                         <?php if ($isAdmin): ?>
@@ -375,6 +560,74 @@ require_once __DIR__ . '/../../includes/header.php';
         </table>
     </div>
 
+    <?php if ($canManageDevelopment): ?>
+        <section style="margin-top: 30px; border-top: 1px solid var(--line); padding-top: 24px;">
+            <h2>Kepribadian dan Ketidakhadiran</h2>
+            <p class="section-hint">Bagian ini hanya dapat dikelola Admin dan Wali Kelas. Predikat kepribadian menggunakan A–E; ketidakhadiran diisi dengan angka.</p>
+
+            <?php foreach (['personality' => 'Kepribadian', 'absence' => 'Ketidakhadiran'] as $section => $title): ?>
+                <?php $absenceSection = $section === 'absence'; ?>
+                <div style="margin-top: 20px;">
+                    <div class="panel-head" style="margin-bottom: 10px;">
+                        <h3 style="margin: 0;"><?= e($title) ?></h3>
+                        <button type="button" class="btn btn-ghost btn-sm" data-add-supplementary="<?= e($section) ?>">＋ Tambah Baris</button>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="responsive-stack supplementary-table" data-section="<?= e($section) ?>">
+                            <thead>
+                                <tr>
+                                    <th style="width: 55px;">No</th>
+                                    <th><?= $absenceSection ? 'Jenis Ketidakhadiran' : 'Aspek Kepribadian' ?></th>
+                                    <th style="width: 160px;"><?= $absenceSection ? 'Jumlah (angka)' : 'Predikat' ?></th>
+                                    <th style="width: 75px; text-align: center;">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($supplementarySections[$section] as $index => $item): ?>
+                                    <tr class="supplementary-row">
+                                        <td class="num row-number" data-label="No"><?= $index + 1 ?></td>
+                                        <td data-label="<?= $absenceSection ? 'Jenis Ketidakhadiran' : 'Aspek Kepribadian' ?>">
+                                            <input type="text" name="entries[<?= e($section) ?>][<?= $index ?>][label]" value="<?= e($item['label'] ?? '') ?>" maxlength="200" required style="width: 100%;">
+                                        </td>
+                                        <td data-label="<?= $absenceSection ? 'Jumlah' : 'Predikat' ?>">
+                                            <?php if ($absenceSection): ?>
+                                                <input type="number" name="entries[absence][<?= $index ?>][absence_count]" value="<?= e((string)($item['absence_count'] ?? '')) ?>" min="0" step="1" inputmode="numeric" placeholder="0" style="width: 100%;">
+                                            <?php else: ?>
+                                                <select name="entries[personality][<?= $index ?>][predikat]" style="width: 100%;">
+                                                    <option value="">Pilih predikat</option>
+                                                    <?php foreach (['A', 'B', 'C', 'D', 'E'] as $grade): ?>
+                                                        <option value="<?= $grade ?>" <?= ($item['predikat'] ?? '') === $grade ? 'selected' : '' ?>><?= $grade ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td data-label="Aksi" style="text-align: center;">
+                                            <button type="button" class="btn btn-delete btn-sm remove-supplementary-row" title="Hapus baris">🗑</button>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+
+            <div style="margin-top: 22px;">
+                <h3>Catatan Wali</h3>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;">
+                    <div class="form-group">
+                        <label for="catatan_wali_kelas">Catatan Wali Kelas</label>
+                        <textarea id="catatan_wali_kelas" name="catatan_wali_kelas" rows="4" maxlength="10000" style="width: 100%;"><?= e($supplementaryNotes['catatan_wali_kelas']) ?></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="catatan_wali_murid">Catatan Wali Murid</label>
+                        <textarea id="catatan_wali_murid" name="catatan_wali_murid" rows="4" maxlength="10000" style="width: 100%;"><?= e($supplementaryNotes['catatan_wali_murid']) ?></textarea>
+                    </div>
+                </div>
+            </div>
+        </section>
+    <?php endif; ?>
+
     <div class="form-actions" style="margin-top: 24px;">
         <a href="<?= e(base_url('/staff/nilai/index.php?semester=' . $semester . '&school_year=' . urlencode($schoolYear) . '&kelas=' . urlencode($student['kelas']))) ?>" class="btn btn-ghost">Batal</a>
         <button type="submit" class="btn btn-primary" style="padding: 12px 28px; font-size: 14.5px;">
@@ -389,6 +642,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnAdd = document.getElementById('btnAddMapelRow');
     const emptyPlaceholder = document.getElementById('emptyRowPlaceholder');
     const isAdmin = <?= json_encode($isAdmin) ?>;
+    const descriptionMaxLength = <?= json_encode($academicDescriptionMaxLength) ?>;
     const availableSubjects = <?= json_encode($availableSubjects, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     function escapeHtml(text) {
@@ -444,7 +698,7 @@ document.addEventListener('DOMContentLoaded', () => {
                            style="width: 100px; padding: 8px 10px; font-size: 14px; text-align: center; border: 1px solid var(--line); border-radius: 8px; font-weight: 700; font-family: inherit;">
                 </td>
                 <td data-label="Catatan Guru">
-                    <input type="text" name="descriptions[]" value="${escapeHtml(description)}" placeholder="Contoh: Sangat baik dalam memahami materi pembelajaran..." 
+                    <input type="text" name="descriptions[]" value="${escapeHtml(description)}" maxlength="${descriptionMaxLength}" placeholder="Maks. ${descriptionMaxLength} karakter"
                            style="width: 100%; padding: 8px 12px; font-size: 13.5px; border: 1px solid var(--line); border-radius: 8px; font-family: inherit;">
                 </td>
                 <td data-label="Aksi" style="text-align: center;">
@@ -474,6 +728,45 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    document.querySelectorAll('[data-add-supplementary]').forEach(button => {
+        button.addEventListener('click', () => {
+            const section = button.dataset.addSupplementary;
+            const table = document.querySelector(`.supplementary-table[data-section="${section}"]`);
+            const tbody = table.querySelector('tbody');
+            const index = tbody.querySelectorAll('.supplementary-row').length;
+            const isAbsence = section === 'absence';
+            const row = document.createElement('tr');
+            row.className = 'supplementary-row';
+            row.innerHTML = `
+                <td class="num row-number" data-label="No">${index + 1}</td>
+                <td data-label="${isAbsence ? 'Jenis Ketidakhadiran' : 'Aspek Kepribadian'}">
+                    <input type="text" name="entries[${section}][${index}][label]" maxlength="200" required style="width:100%;">
+                </td>
+                <td data-label="${isAbsence ? 'Jumlah' : 'Predikat'}">
+                    ${isAbsence
+                        ? `<input type="number" name="entries[absence][${index}][absence_count]" min="0" step="1" inputmode="numeric" placeholder="0" style="width:100%;">`
+                        : `<select name="entries[personality][${index}][predikat]" style="width:100%;"><option value="">Pilih predikat</option>${['A', 'B', 'C', 'D', 'E'].map(grade => `<option value="${grade}">${grade}</option>`).join('')}</select>`}
+                </td>
+                <td data-label="Aksi" style="text-align:center;"><button type="button" class="btn btn-delete btn-sm remove-supplementary-row" title="Hapus baris">🗑</button></td>`;
+            tbody.appendChild(row);
+            row.querySelector('input[type="text"]').focus();
+        });
+    });
+
+    document.getElementById('formAkademik').addEventListener('click', event => {
+        const button = event.target.closest('.remove-supplementary-row');
+        if (!button) return;
+        const table = button.closest('.supplementary-table');
+        button.closest('tr').remove();
+        const section = table.dataset.section;
+        table.querySelectorAll('.supplementary-row').forEach((row, index) => {
+            row.querySelector('.row-number').textContent = index + 1;
+            row.querySelectorAll('input, select').forEach(field => {
+                field.name = field.name.replace(/entries\[[^\]]+\]\[\d+\]/, `entries[${section}][${index}]`);
+            });
+        });
+    });
 
     updateRowNumbers();
 });

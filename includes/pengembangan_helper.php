@@ -27,6 +27,60 @@ function rapor_pengembangan_default_items(): array
     ];
 }
 
+function ensure_rapor_pengembangan_sheet(PDO $pdo, int $studentId, int $semester, string $schoolYear): int
+{
+    $defaults = rapor_pengembangan_default_items();
+    $pdo->beginTransaction();
+    try {
+        $stmtCreateSheet = $pdo->prepare(
+            'INSERT IGNORE INTO student_development_sheets (student_id, semester, school_year)
+             VALUES (:sid, :sem, :sy)'
+        );
+        $stmtCreateSheet->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
+
+        $stmtSheet = $pdo->prepare(
+            'SELECT id, defaults_initialized FROM student_development_sheets
+             WHERE student_id = :sid AND semester = :sem AND school_year = :sy FOR UPDATE'
+        );
+        $stmtSheet->execute(['sid' => $studentId, 'sem' => $semester, 'sy' => $schoolYear]);
+        $sheet = $stmtSheet->fetch();
+        if (!$sheet) {
+            throw new RuntimeException('Data pengembangan santri gagal disiapkan.');
+        }
+
+        if ((int)$sheet['defaults_initialized'] === 0) {
+            $stmtDefault = $pdo->prepare(
+                'INSERT INTO student_development_items (sheet_id, section, label, position)
+                 VALUES (:sheet_id, :section, :label, :position)'
+            );
+            $positions = [];
+            foreach ($defaults as $item) {
+                $section = $item['section'];
+                $position = $positions[$section] ?? 0;
+                $stmtDefault->execute([
+                    'sheet_id' => $sheet['id'],
+                    'section' => $section,
+                    'label' => $item['label'],
+                    'position' => $position,
+                ]);
+                $positions[$section] = $position + 1;
+            }
+            $stmtMarkSeeded = $pdo->prepare(
+                'UPDATE student_development_sheets SET defaults_initialized = 1 WHERE id = :id'
+            );
+            $stmtMarkSeeded->execute(['id' => $sheet['id']]);
+        }
+        $pdo->commit();
+
+        return (int)$sheet['id'];
+    } catch (Throwable $exception) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $exception;
+    }
+}
+
 function load_rapor_pengembangan(PDO $pdo, int $studentId, int $semester, string $schoolYear): array
 {
     $stmtSheet = $pdo->prepare(

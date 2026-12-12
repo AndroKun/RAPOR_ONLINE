@@ -83,7 +83,7 @@
             },
             "time": "2026-10-12T08:18:19+00:00",
             "type": "library",
-            "installation-source": "source",
+            "installation-source": "dist",
             "autoload": {
                 "classmap": [
                     "tfpdf.php",
@@ -124,6 +124,6 @@
             "install-path": "../setasign/tfpdf"
         }
     ],
-    "dev": false,
+    "dev": true,
     "dev-package-names": []
 }

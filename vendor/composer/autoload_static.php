@@ -7,14 +7,14 @@ namespace Composer\Autoload;
 class ComposerStaticInitcf0b03c235f9c2fcf82749b29e676013
 {
     public static $prefixLengthsPsr4 = array (
-        'A' => 
+        'A' =>
         array (
             'ArPHP\\I18N\\' => 11,
         ),
     );
 
     public static $prefixDirsPsr4 = array (
-        'ArPHP\\I18N\\' => 
+        'ArPHP\\I18N\\' =>
         array (
             0 => __DIR__ . '/..' . '/khaled.alshamaa/ar-php/src',
         ),
